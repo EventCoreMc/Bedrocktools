@@ -10,7 +10,7 @@ namespace {
 }
 
 #include "core/GameHooks.hpp"
-#include "core/memory/Hooks.hpp"
+#include "core/UiRenderPass.hpp"
 #include "modules/ModuleRegistry.hpp"
 
 #include <armor_durability_status/sdk/world/ActorEquipment.hpp>
@@ -18,7 +18,6 @@ namespace {
 #include <armor_durability_status/memory/Signatures.hpp>
 #include <armor_durability_status/sdk/Offsets.hpp>
 #include <armor_durability_status/sdk/input/MoveInput.hpp>
-#include <pl/memory/Vtable.hpp>
 #include <pl/ModMenuConfig.hpp>
 
 #include <algorithm>
@@ -55,7 +54,6 @@ constexpr std::array<const char*, 4> HotbarPiecePaths{
 };
 constexpr const char* HotbarStartCapPath = "textures/ui/hotbar_start_cap";
 constexpr const char* HotbarEndCapPath = "textures/ui/hotbar_end_cap";
-constexpr const char* MinecraftLibrary = "libminecraftpe.so";
 
 // Fixed values, in GUI units: multiplied by the current GUI scale so everything follows it.
 // (At GUI scale 3 these equal the old 48 px item, 22 px text, 6 px text gap and 20 px side gap.)
@@ -200,7 +198,6 @@ private:
     }
 };
 
-using HudCameraRendererFn = void (*)(void*, void*, void*, void*, int);
 using BaseActorRenderContextCtorFn = void (*)(void*, void*, void*, void*);
 struct NbtTreeKey {
     const char* data;
@@ -218,7 +215,6 @@ using ClientInstanceGetLocalPlayerFn = void* (*)(void*);
 using ClientInstanceGetMinecraftGameFn = void* (*)(void*);
 using ActorGetOffhandSlotFn = void* (*)(void*);
 
-HudCameraRendererFn hudCameraRendererOriginal = nullptr;
 BaseActorRenderContextCtorFn baseActorRenderContextCtor = nullptr;
 NbtTreeFindFn nbtTreeFind = nullptr;
 ItemStackBaseGetRawNameIdFn itemStackBaseGetRawNameId = nullptr;
@@ -234,7 +230,6 @@ std::atomic<float> handsStripWidth{0.0f};
 std::atomic<int> handsStripAlign{0};
 std::vector<ArmorHudModule*> moduleInstances;
 std::mutex moduleInstancesMutex;
-armor_durability_status::hooks::Handle hudRendererHook = nullptr;
 
 constexpr std::array<const char*, SlotCount> HudElementIds{
     "armor_durability_status.armorhud.helmet",
@@ -501,8 +496,14 @@ std::array<void*, SlotCount> getHudStacks(void* player) {
     return stacks;
 }
 
-void hudCameraRendererDetour(void* self, void* context, void* client, void* value, int pass) {
-    if (hudCameraRendererOriginal) hudCameraRendererOriginal(self, context, client, value, pass);
+void renderPass(void* context, void*) {
+    if (!context) return;
+    void* client = *reinterpret_cast<void**>(
+        static_cast<std::byte*>(context) + armor_durability_status::sdk::offsets::MinecraftUIRenderContext::mClient);
+    if (!client) return;
+    // Draw only for the in-game client when the client update hook has an answer.
+    void* current = armor_durability_status::core::gamehooks::clientInstance();
+    if (current && current != client) return;
     ArmorHudModule* instances[8]{};
     std::size_t count = 0;
     {
@@ -533,17 +534,8 @@ ArmorHudModule::ArmorHudModule(Group group)
 }
 
 ArmorHudModule::~ArmorHudModule() {
-    bool last = false;
-    {
-        std::lock_guard lock(moduleInstancesMutex);
-        moduleInstances.erase(std::remove(moduleInstances.begin(), moduleInstances.end(), this), moduleInstances.end());
-        last = moduleInstances.empty();
-    }
-    if (last && hudRendererHook) {
-        armor_durability_status::hooks::remove(hudRendererHook);
-        hudRendererHook = nullptr;
-        hudCameraRendererOriginal = nullptr;
-    }
+    std::lock_guard lock(moduleInstancesMutex);
+    moduleInstances.erase(std::remove(moduleInstances.begin(), moduleInstances.end(), this), moduleInstances.end());
 }
 
 void ArmorHudModule::onInit() {
@@ -567,22 +559,9 @@ void ArmorHudModule::onInit() {
     actorGetOffhandSlot = reinterpret_cast<ActorGetOffhandSlotFn>(
         armor_durability_status::memory::resolve(armor_durability_status::memory::SignatureId::ActorGetOffhandSlot));
 
-    // The 1.26.70 library has no RTTI type names, so resolve the renderer by signature.
-    // The RTTI lookup stays as a fallback for older libraries.
-    std::uintptr_t hudRenderer = armor_durability_status::memory::resolve(
-        armor_durability_status::memory::SignatureId::HudCameraRendererRender);
-    if (!hudRenderer) {
-        hudRenderer = pl::memory::resolveVtableFunction(
-            "17HudCameraRenderer",
-            armor_durability_status::sdk::offsets::VTable::HudCameraRendererRender,
-            MinecraftLibrary);
-    }
-    if (hudRenderer && !hudRendererHook) {
-        hudRendererHook = armor_durability_status::hooks::install(
-            reinterpret_cast<void*>(hudRenderer),
-            reinterpret_cast<void*>(hudCameraRendererDetour),
-            reinterpret_cast<void**>(&hudCameraRendererOriginal));
-    }
+    // 1.26.70 has no RTTI type names, so use the UI render pass resolved by signature.
+    // subscribe() installs the pass once and ignores the duplicate call from the other group.
+    armor_durability_status::core::uirender::subscribe(renderPass);
 }
 
 void ArmorHudModule::onMenuRegistered() {
