@@ -1,0 +1,47 @@
+name: Apply render pass fix
+
+on:
+  push:
+    branches: [1.26.70.x]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Apply pending patch
+        run: git apply hud-renderpass.patch
+
+      - name: Setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r28c
+
+      - name: Build and package
+        run: |
+          xmake f -y -p android -a arm64-v8a -m release --ndk=${{ steps.ndk.outputs.ndk-path }}
+          xmake -y
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArmorDurabilityStatus-levipack
+          path: build/android/arm64-v8a/release/*.levipack
+          if-no-files-found: error
+
+      - name: Commit patched sources
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add include/armor_durability_status/memory/Signatures.hpp src/core/UiRenderPass.cpp src/modules/hud/armorhud.cpp src/sdk/memory/Signatures.cpp
+          git rm hud-renderpass.patch .github/workflows/apply-renderpass.yml
+          git commit -m "Draw the Armor HUD through the 1.26.70 UI render pass"
+          git push
