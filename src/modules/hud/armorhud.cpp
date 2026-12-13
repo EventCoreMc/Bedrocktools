@@ -13,6 +13,7 @@ namespace {
 #include "modules/ModuleRegistry.hpp"
 
 #include <armor_durability_status/sdk/world/ActorEquipment.hpp>
+#include <armor_durability_status/sdk/input/EntityStorage.hpp>
 #include <armor_durability_status/memory/Signatures.hpp>
 #include <armor_durability_status/sdk/Offsets.hpp>
 #include <armor_durability_status/sdk/input/MoveInput.hpp>
@@ -208,12 +209,22 @@ using ItemStackBaseGetRawNameIdFn = std::string (*)(void*);
 using ItemRendererRenderGuiItemNewFn = std::uint64_t (*)(
     void*, void*, void*, unsigned int, unsigned char, std::uint64_t,
     float, float, float, float, float);
+using PlayerGetCarriedItemFn = void* (*)(void*);
+using ItemStackGetMaxDamageFn = short (*)(void*);
+using ClientInstanceGetLocalPlayerFn = void* (*)(void*);
+using ClientInstanceGetMinecraftGameFn = void* (*)(void*);
+using ActorGetOffhandSlotFn = void* (*)(void*);
 
 HudCameraRendererFn hudCameraRendererOriginal = nullptr;
 BaseActorRenderContextCtorFn baseActorRenderContextCtor = nullptr;
 NbtTreeFindFn nbtTreeFind = nullptr;
 ItemStackBaseGetRawNameIdFn itemStackBaseGetRawNameId = nullptr;
 ItemRendererRenderGuiItemNewFn itemRendererRenderGuiItemNew = nullptr;
+PlayerGetCarriedItemFn playerGetCarriedItem = nullptr;
+ItemStackGetMaxDamageFn itemStackGetMaxDamage = nullptr; // takes the ItemStack, not the Item
+ClientInstanceGetLocalPlayerFn clientInstanceGetLocalPlayer = nullptr;
+ClientInstanceGetMinecraftGameFn clientInstanceGetMinecraftGame = nullptr;
+ActorGetOffhandSlotFn actorGetOffhandSlot = nullptr;
 // Published by the Hands module every layout pass so Armor can stack outside it
 // when both are aligned to the same side of the hotbar. Width 0 = Hands hidden/disabled.
 std::atomic<float> handsStripWidth{0.0f};
@@ -248,12 +259,16 @@ void** getVtable(void* object) {
 }
 
 void* getLocalPlayer(void* client) {
+    if (!client) return nullptr;
+    if (clientInstanceGetLocalPlayer) return clientInstanceGetLocalPlayer(client);
     void** vtable = getVtable(client);
     if (!vtable || !vtable[armor_durability_status::sdk::offsets::VTable::ClientInstanceGetLocalPlayer]) return nullptr;
     return reinterpret_cast<void* (*)(void*)>(vtable[armor_durability_status::sdk::offsets::VTable::ClientInstanceGetLocalPlayer])(client);
 }
 
 void* getCarriedItem(void* player) {
+    if (!player) return nullptr;
+    if (playerGetCarriedItem) return playerGetCarriedItem(player);
     void** vtable = getVtable(player);
     if (!vtable || !vtable[armor_durability_status::sdk::offsets::VTable::PlayerGetCarriedItem]) return nullptr;
     return reinterpret_cast<void* (*)(void*)>(vtable[armor_durability_status::sdk::offsets::VTable::PlayerGetCarriedItem])(player);
@@ -261,6 +276,10 @@ void* getCarriedItem(void* player) {
 
 void* getMinecraftGame(void* client) {
     if (!client) return nullptr;
+    if (clientInstanceGetMinecraftGame) {
+        void* game = clientInstanceGetMinecraftGame(client);
+        if (game) return game;
+    }
     void** vtable = getVtable(client);
     if (vtable && vtable[armor_durability_status::sdk::offsets::VTable::ClientInstanceGetMinecraftGame]) {
         void* game = reinterpret_cast<void* (*)(void*)>(vtable[armor_durability_status::sdk::offsets::VTable::ClientInstanceGetMinecraftGame])(client);
@@ -276,7 +295,10 @@ void* getStackItem(void* stack) {
     return *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(counter) + armor_durability_status::sdk::offsets::ShulkerPreview::SharedCounterPointer);
 }
 
-short getMaxDamage(void* item) {
+short getStackMaxDamage(void* stack) {
+    if (!stack) return 0;
+    if (itemStackGetMaxDamage) return itemStackGetMaxDamage(stack);
+    void* item = getStackItem(stack);
     void** vtable = getVtable(item);
     if (!vtable || !vtable[armor_durability_status::sdk::offsets::VTable::ItemGetMaxDamage]) return 0;
     return reinterpret_cast<short (*)(void*)>(vtable[armor_durability_status::sdk::offsets::VTable::ItemGetMaxDamage])(item);
@@ -395,7 +417,6 @@ void* containerStack(void* container, std::size_t slot) {
 
 int getStackDamage(void* stack) {
     if (!stack || !nbtTreeFind) return 0;
-
     auto* stackBytes = reinterpret_cast<std::byte*>(stack);
     void* compound = *reinterpret_cast<void**>(
         stackBytes + armor_durability_status::sdk::offsets::ShulkerPreview::ItemStackBaseUserData);
@@ -449,9 +470,9 @@ int getStackCount(void* stack) {
 
 ActorEquipmentComponent* getEquipment(void* player) {
     if (!player) return nullptr;
-    auto* context = reinterpret_cast<EntityContext*>(
-        reinterpret_cast<std::uintptr_t>(player) + armor_durability_status::sdk::offsets::Actor::mEntityContext);
-    return context->tryGetComponent<ActorEquipmentComponent>();
+    auto* context = reinterpret_cast<std::byte*>(player) + armor_durability_status::sdk::offsets::Actor::mEntityContext;
+    return armor_durability_status::sdk::EntityStorageView(context).component<ActorEquipmentComponent>(
+        armor_durability_status::sdk::offsets::ActorEquipment::ComponentId);
 }
 
 std::array<void*, SlotCount> getHudStacks(void* player) {
@@ -466,9 +487,13 @@ std::array<void*, SlotCount> getHudStacks(void* player) {
         stacks[2] = containerStack(armor, 2);
         stacks[3] = containerStack(armor, 3);
     }
-    // Hand container is [mainhand, offhand] on current Bedrock builds → offhand = slot 1.
-    // Main hand always comes from the player carried-item accessor (authoritative).
-    if (containerSize(hand) >= 2) stacks[4] = containerStack(hand, 1);
+    // Offhand: the game's own accessor is authoritative (the hand container order changed
+    // between builds). Fall back to the hand container's slot 1 when it is missing.
+    if (actorGetOffhandSlot && hand) {
+        stacks[4] = actorGetOffhandSlot(player);
+    } else if (containerSize(hand) >= 2) {
+        stacks[4] = containerStack(hand, 1);
+    }
     stacks[5] = getCarriedItem(player);
     return stacks;
 }
@@ -528,11 +553,27 @@ void ArmorHudModule::onInit() {
         armor_durability_status::memory::resolve(armor_durability_status::memory::SignatureId::ItemStackBaseGetRawNameId));
     itemRendererRenderGuiItemNew = reinterpret_cast<ItemRendererRenderGuiItemNewFn>(
         armor_durability_status::memory::resolve(armor_durability_status::memory::SignatureId::ItemRendererRenderGuiItemNew));
+    playerGetCarriedItem = reinterpret_cast<PlayerGetCarriedItemFn>(
+        armor_durability_status::memory::resolve(armor_durability_status::memory::SignatureId::PlayerGetCarriedItem));
+    itemStackGetMaxDamage = reinterpret_cast<ItemStackGetMaxDamageFn>(
+        armor_durability_status::memory::resolve(armor_durability_status::memory::SignatureId::ItemGetMaxDamage));
+    clientInstanceGetLocalPlayer = reinterpret_cast<ClientInstanceGetLocalPlayerFn>(
+        armor_durability_status::memory::resolve(armor_durability_status::memory::SignatureId::ClientInstanceGetLocalPlayer));
+    clientInstanceGetMinecraftGame = reinterpret_cast<ClientInstanceGetMinecraftGameFn>(
+        armor_durability_status::memory::resolve(armor_durability_status::memory::SignatureId::ClientInstanceGetMinecraftGame));
+    actorGetOffhandSlot = reinterpret_cast<ActorGetOffhandSlotFn>(
+        armor_durability_status::memory::resolve(armor_durability_status::memory::SignatureId::ActorGetOffhandSlot));
 
-    const std::uintptr_t hudRenderer = pl::memory::resolveVtableFunction(
-        "17HudCameraRenderer",
-        armor_durability_status::sdk::offsets::VTable::HudCameraRendererRender,
-        MinecraftLibrary);
+    // The 1.26.70 library has no RTTI type names, so resolve the renderer by signature.
+    // The RTTI lookup stays as a fallback for older libraries.
+    std::uintptr_t hudRenderer = armor_durability_status::memory::resolve(
+        armor_durability_status::memory::SignatureId::HudCameraRendererRender);
+    if (!hudRenderer) {
+        hudRenderer = pl::memory::resolveVtableFunction(
+            "17HudCameraRenderer",
+            armor_durability_status::sdk::offsets::VTable::HudCameraRendererRender,
+            MinecraftLibrary);
+    }
     if (hudRenderer && !hudRendererHook) {
         hudRendererHook = armor_durability_status::hooks::install(
             reinterpret_cast<void*>(hudRenderer),
@@ -1126,7 +1167,7 @@ void ArmorHudModule::renderNative(void* context, void* client) {
         int maxDamage = 0;
         if (hasItem) {
             damage = std::max(0, getStackDamage(stack));
-            maxDamage = std::max(0, static_cast<int>(getMaxDamage(item)));
+            maxDamage = std::max(0, static_cast<int>(getStackMaxDamage(stack)));
         }
         m_runtime[i].hasItem.store(hasItem, std::memory_order_release);
         m_runtime[i].damage.store(damage, std::memory_order_release);
@@ -1193,7 +1234,7 @@ void ArmorHudModule::renderNative(void* context, void* client) {
             void* item = getStackItem(stack);
             if (!item) continue;
 
-            const int maxDamage = std::max(0, static_cast<int>(getMaxDamage(item)));
+            const int maxDamage = std::max(0, static_cast<int>(getStackMaxDamage(stack)));
             if (maxDamage <= 0) continue;
             const int damage = std::clamp(getStackDamage(stack), 0, maxDamage);
             const int remaining = maxDamage - damage;
@@ -1224,6 +1265,9 @@ void ArmorHudModule::renderNative(void* context, void* client) {
                     {barX, barX + static_cast<float>(px) * s, barY, barY + s},
                     {BarColorR[px] / 255.0f, BarColorG[px] / 255.0f, 0.0f, 1.0f});
             }
+            // Flush per bar: a pending item/glint batch must not swallow the solid fills
+            // (this was the Hands bar that never showed up).
+            flushImages(context);
             drewBar = true;
         }
         if (drewBar) flushImages(context);
@@ -1457,3 +1501,4 @@ void ArmorHudModule::saveConfig(nlohmann::json& j) {
     j["m_snapToElements"] = m_snapToElements;
     j["m_snapToScreenCenter"] = m_snapToScreenCenter;
 }
+
