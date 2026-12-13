@@ -1,21 +1,27 @@
-MIT License
+CC BY-NC-SA 4.0 License
 
-Copyright (c) 2026 RadiantByte
+Copyright (c) 2026 EventCoreMc
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This project is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License (CC BY-NC-SA 4.0), with the additional distribution and branding terms below.
+Full legal text: https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+SUMMARY OF TERMS:
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+1. Attribution & Required Credit:
+   - You must give clear credit to EventCoreMc and link back to the official sources.
+   - If you create a fork or derivative mod, you MUST explicitly state in your mod's description and README:
+     "This mod is a fork of Event's Armor Hud by EventCoreMc" OR "This mod contains code from Event's Armor Hud by  EventCoreMc" (with a direct link to the original source).
+
+2. Strictly Non-Commercial (No Paywalls or Ad-Links):
+   - You may NOT sell this mod, its source code, or any derivative/fork.
+   - You may NOT lock downloads behind paywalls, subscriptions, or ad-supported link shorteners/monetization services. All distributions must remain 100% free and directly accessible (e.g., GitHub Releases, CurseForge).
+
+3. ShareAlike (Always Open Source):
+   - Any fork, remix, or project containing code from this repository must also remain open-source with its complete source code publicly available under CC BY-NC-SA 4.0.
+
+4. Official Links Only (No Unmodified Re-Uploads):
+   - If you share, showcase, or recommend the unmodified version of this mod (in videos, Discord servers, websites, or modpacks), you MUST link directly to the official download pages.
+   - You may NOT re-upload or distribute direct `.so` binary files or archives of the unmodified mod yourself without explicit written permission. (Genuine code forks with documented changes are permitted under the ShareAlike and Attribution rules above).
+
+5. Branding & Naming Policy:
+   - You may NOT use the name "Event's Armor Hud" or its official logos/icons for any fork, modified version, or redistribution without explicit written permission. Forks must use a distinct name.
