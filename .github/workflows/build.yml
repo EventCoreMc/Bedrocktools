@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 1.26.70.x]
   pull_request:
   workflow_dispatch:
 
@@ -33,24 +33,6 @@ jobs:
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add "$f"
             git commit -m "Restore armorhud.cpp from history" || true
-            git push || true
-          fi
-
-      - name: Apply durability bar patches
-        run: |
-          set -e
-          f=src/modules/hud/armorhud.cpp
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -f tools/vbar.patch ] && ! grep -q 'empty_progress_bar' "$f"; then
-            patch -p1 < tools/vbar.patch || true
-          fi
-          if [ -f tools/bar_fix.patch ] && ! grep -q 'Slightly taller than atlas\|empty_progress_bar' "$f"; then
-            patch -p1 < tools/bar_fix.patch || true
-          fi
-          if grep -q 'empty_progress_bar\|Slightly taller than atlas' "$f"; then
-            git add "$f"
-            git commit -m "Apply durability bar drawing fix" || true
             git push || true
           fi
 
