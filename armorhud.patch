@@ -1,0 +1,104 @@
+--- a/src/modules/hud/armorhud.cpp
++++ b/src/modules/hud/armorhud.cpp
+@@ -9,6 +9,7 @@
+     armor_durability_status::embedded::DurabilityBarAtlasSize;
+ }
+ 
++#include "core/GameHooks.hpp"
+ #include "core/memory/Hooks.hpp"
+ #include "modules/ModuleRegistry.hpp"
+ 
+@@ -87,6 +88,8 @@
+ constexpr float AnchorHotbarWidth = 203.0f;
+ constexpr float AnchorHotbarBottomMargin = 1.33f;  // gap between hotbar bottom and screen bottom
+ std::atomic<float> hudGuiScale{0.0f};              // surface px per GUI unit, set every frame in renderNative
++std::atomic_bool nativeHudActive{false};           // true once the game renderer hook draws the items
++
+ 
+ float currentGuiScale() {
+     const float scale = hudGuiScale.load(std::memory_order_acquire);
+@@ -1273,6 +1276,7 @@
+         if (drewBar) flushImages(context);
+     }
+ 
++    nativeHudActive.store(renderedAny, std::memory_order_release);
+     if (itemRenderer) destroyBaseActorRenderContext(baseActorRenderContext);
+     if (renderedAny) flushImages(context);
+ }
+@@ -1281,6 +1285,29 @@
+     if (!enabled) return;
+     ensureMinecraftFont(); // retries until the overlay accepts the font
+ 
++    // Keep the numbers live even when the game renderer hook does not run
++    // (the 1.26.70 library is the first build without RTTI names).
++    if (void* client = armor_durability_status::core::gamehooks::clientInstance()) {
++        if (void* player = getLocalPlayer(client)) {
++            const auto stacks = getHudStacks(player);
++            for (std::size_t i = 0; i < SlotCount; ++i) {
++                void* stack = stacks[i];
++                void* item = getStackItem(stack);
++                const bool hasItem = item != nullptr;
++                int damage = 0;
++                int maxDamage = 0;
++                if (hasItem) {
++                    damage = std::max(0, getStackDamage(stack));
++                    maxDamage = std::max(0, static_cast<int>(getStackMaxDamage(stack)));
++                }
++                m_runtime[i].hasItem.store(hasItem, std::memory_order_release);
++                m_runtime[i].damage.store(damage, std::memory_order_release);
++                m_runtime[i].maxDamage.store(maxDamage, std::memory_order_release);
++                m_runtime[i].count.store(hasItem ? getStackCount(stack) : 0, std::memory_order_release);
++            }
++        }
++    }
++
+     ConfigSnapshot config = snapshotConfig();
+     std::array<bool, SlotCount> hasItems{};
+     for (std::size_t i = 0; i < SlotCount; ++i)
+@@ -1315,6 +1342,41 @@
+             commands.push_back(std::move(count));
+         }
+ 
++        // Overlay bar fallback: the native hook is the normal path, but the
++        // status must still show when that hook cannot run on this build.
++        if (hasItem && maxDamage > 0 && !nativeHudActive.load(std::memory_order_acquire)) {
++            const int safeDamage = std::clamp(damage, 0, maxDamage);
++            const int remaining = maxDamage - safeDamage;
++            if (remaining < maxDamage) {
++                const int px = remaining > 0
++                    ? std::clamp(static_cast<int>(std::lround(remaining * 13.0 / maxDamage)), 1, 13)
++                    : 0;
++                const float s = slot.size / VanillaItemSize;
++                const float barX = slot.x + 2.0f * s;
++                const float barY = slot.y + 13.0f * s;
++                pl::modmenu::DrawCommand track;
++                track.type = pl::modmenu::DrawCommandType::RectFilled;
++                track.x = barX;
++                track.y = barY;
++                track.w = 13.0f * s;
++                track.h = 2.0f * s;
++                track.color = 0xFF000000u;
++                commands.push_back(std::move(track));
++                if (px > 0) {
++                    pl::modmenu::DrawCommand fill;
++                    fill.type = pl::modmenu::DrawCommandType::RectFilled;
++                    fill.x = barX;
++                    fill.y = barY;
++                    fill.w = static_cast<float>(px) * s;
++                    fill.h = s;
++                    fill.color = 0xFF000000u |
++                        (static_cast<std::uint32_t>(BarColorR[px]) << 16) |
++                        (static_cast<std::uint32_t>(BarColorG[px]) << 8);
++                    commands.push_back(std::move(fill));
++                }
++            }
++        }
++
+         if (!config.durabilityText || !slot.durability || !hasItem || maxDamage <= 0) continue;
+ 
+         const int safeDamage = std::clamp(damage, 0, maxDamage);
+@@ -1501,4 +1563,3 @@
+     j["m_snapToElements"] = m_snapToElements;
+     j["m_snapToScreenCenter"] = m_snapToScreenCenter;
+ }
+-
