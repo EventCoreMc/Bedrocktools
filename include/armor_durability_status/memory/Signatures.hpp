@@ -172,6 +172,7 @@ enum class SignatureId : std::uint16_t {
     ItemGetMaxDamage,
     ItemGetAnimationFrameFor,
     ClientInstanceGetMinecraftGame,
+    MinecraftUIRenderContextFinish,
     Count
 };
 
