@@ -167,6 +167,11 @@ enum class SignatureId : std::uint16_t {
     WebRTCNetworkPeerUpdate,
     NetworkSystemOnNewOutgoingConnection,
     BlockThinFenceConnectionsCall,
+    HudCameraRendererRender,
+    PlayerGetCarriedItem,
+    ItemGetMaxDamage,
+    ItemGetAnimationFrameFor,
+    ClientInstanceGetMinecraftGame,
     Count
 };
 
@@ -175,8 +180,7 @@ inline constexpr std::size_t SignatureCount = static_cast<std::size_t>(Signature
 struct SignatureDefinition {
     SignatureId id;
     std::string_view pattern;
-    std::string_view rtti{};
-    std::size_t vtableSlot = 0;
+    std::ptrdiff_t adjustment = 0; // bytes added to the pattern hit to reach the function start
 };
 
 ARMOR_DURABILITY_STATUS_API bool resolveAll(std::string_view libraryName = "libminecraftpe.so");
